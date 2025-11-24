@@ -8,7 +8,8 @@
 (define-constant err-already-marked (err u106))
 (define-constant err-session-ended (err u107))
 (define-constant err-not-enrolled (err u108))
-
+(define-constant err-policy-not-set (err u109))
+(define-constant err-insufficient-attendance (err u110))
 (define-data-var next-classroom-id uint u1)
 (define-data-var next-session-id uint u1)
 
@@ -59,6 +60,18 @@
   { created-at: uint }
 )
 
+(define-map classroom-completion-policies
+  { classroom-id: uint }
+  { min-attendance-rate: uint }
+)
+
+(define-map classroom-completions
+  { classroom-id: uint, student: principal }
+  {
+    is-complete: bool,
+    marked-at: uint
+  }
+)
 (define-public (create-classroom (name (string-ascii 50)) (description (string-ascii 200)))
   (let
     (
@@ -196,6 +209,54 @@
   )
 )
 
+(define-public (set-classroom-completion-policy (classroom-id uint) (min-attendance-rate uint))
+  (let
+    (
+      (classroom (unwrap! (map-get? classrooms { classroom-id: classroom-id }) err-not-found))
+    )
+    (asserts! (is-eq tx-sender (get instructor classroom)) err-unauthorized)
+    (asserts! (<= min-attendance-rate u100) err-invalid-input)
+    (map-set classroom-completion-policies
+      { classroom-id: classroom-id }
+      { min-attendance-rate: min-attendance-rate }
+    )
+    (ok true)
+  )
+)
+
+(define-public (mark-classroom-complete (classroom-id uint) (student principal))
+  (let
+    (
+      (classroom (unwrap! (map-get? classrooms { classroom-id: classroom-id }) err-not-found))
+      (policy (unwrap! (map-get? classroom-completion-policies { classroom-id: classroom-id }) err-policy-not-set))
+      (student-record (unwrap! (map-get? classroom-students { classroom-id: classroom-id, student: student }) err-not-enrolled))
+      (attendance-rate (get-student-attendance-rate classroom-id student))
+      (current-block stacks-block-height)
+    )
+    (asserts! (is-eq tx-sender (get instructor classroom)) err-unauthorized)
+    (asserts! (>= attendance-rate (get min-attendance-rate policy)) err-insufficient-attendance)
+    (map-set classroom-completions
+      { classroom-id: classroom-id, student: student }
+      {
+        is-complete: true,
+        marked-at: current-block
+      }
+    )
+    (ok true)
+  )
+)
+
+(define-read-only (get-classroom-completion-policy (classroom-id uint))
+  (map-get? classroom-completion-policies { classroom-id: classroom-id })
+)
+
+(define-read-only (get-classroom-completion (classroom-id uint) (student principal))
+  (map-get? classroom-completions { classroom-id: classroom-id, student: student })
+)
+
+(define-read-only (has-classroom-completion (classroom-id uint) (student principal))
+  (is-some (map-get? classroom-completions { classroom-id: classroom-id, student: student }))
+)
 (define-read-only (get-classroom (classroom-id uint))
   (map-get? classrooms { classroom-id: classroom-id })
 )
