@@ -72,6 +72,15 @@
     marked-at: uint
   }
 )
+
+(define-map student-streaks
+  { classroom-id: uint, student: principal }
+  {
+    current-streak: uint,
+    longest-streak: uint,
+    last-session-id: uint
+  }
+)
 (define-public (create-classroom (name (string-ascii 50)) (description (string-ascii 200)))
   (let
     (
@@ -309,4 +318,71 @@
 
 (define-read-only (is-enrollment-valid (classroom-id uint) (student principal))
   (is-some (map-get? classroom-students { classroom-id: classroom-id, student: student }))
+)
+
+(define-public (update-attendance-streak (classroom-id uint) (session-id uint) (student principal))
+  (let
+    (
+      (classroom (unwrap! (map-get? classrooms { classroom-id: classroom-id }) err-not-found))
+      (session (unwrap! (map-get? attendance-sessions { session-id: session-id }) err-not-found))
+      (attendance (unwrap! (map-get? session-attendance { session-id: session-id, student: student }) err-not-found))
+      (existing-streak (default-to 
+        { current-streak: u0, longest-streak: u0, last-session-id: u0 }
+        (map-get? student-streaks { classroom-id: classroom-id, student: student })))
+      (last-session (get last-session-id existing-streak))
+      (is-consecutive (or (is-eq last-session u0) (is-eq last-session (- session-id u1))))
+      (new-current-streak (if is-consecutive (+ (get current-streak existing-streak) u1) u1))
+      (new-longest-streak (if (> new-current-streak (get longest-streak existing-streak)) 
+        new-current-streak 
+        (get longest-streak existing-streak)))
+    )
+    (asserts! (is-eq tx-sender (get instructor classroom)) err-unauthorized)
+    (asserts! (is-eq (get classroom-id session) classroom-id) err-invalid-input)
+    (map-set student-streaks
+      { classroom-id: classroom-id, student: student }
+      {
+        current-streak: new-current-streak,
+        longest-streak: new-longest-streak,
+        last-session-id: session-id
+      }
+    )
+    (ok { current-streak: new-current-streak, longest-streak: new-longest-streak })
+  )
+)
+
+(define-public (reset-student-streak (classroom-id uint) (student principal))
+  (let
+    (
+      (classroom (unwrap! (map-get? classrooms { classroom-id: classroom-id }) err-not-found))
+      (existing-streak (unwrap! (map-get? student-streaks { classroom-id: classroom-id, student: student }) err-not-found))
+    )
+    (asserts! (is-eq tx-sender (get instructor classroom)) err-unauthorized)
+    (map-set student-streaks
+      { classroom-id: classroom-id, student: student }
+      {
+        current-streak: u0,
+        longest-streak: (get longest-streak existing-streak),
+        last-session-id: u0
+      }
+    )
+    (ok true)
+  )
+)
+
+(define-read-only (get-student-streak (classroom-id uint) (student principal))
+  (map-get? student-streaks { classroom-id: classroom-id, student: student })
+)
+
+(define-read-only (get-student-current-streak (classroom-id uint) (student principal))
+  (match (map-get? student-streaks { classroom-id: classroom-id, student: student })
+    streak-data (get current-streak streak-data)
+    u0
+  )
+)
+
+(define-read-only (get-student-longest-streak (classroom-id uint) (student principal))
+  (match (map-get? student-streaks { classroom-id: classroom-id, student: student })
+    streak-data (get longest-streak streak-data)
+    u0
+  )
 )
